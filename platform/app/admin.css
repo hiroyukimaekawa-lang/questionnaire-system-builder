@@ -712,3 +712,67 @@ body {
     padding: 5px 7px;
   }
 }
+
+
+/* Viewer analytics: narrow-screen layout only. Keep desktop styles and data tables intact. */
+@media (max-width: 680px) {
+  .analytics-dashboard,
+  .analytics-dashboard > *,
+  .analytics-grid > *,
+  .analytics-kpis > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .analytics-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .analytics-toolbar .range-picker {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .analytics-toolbar .range-picker a {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .analytics-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .analytics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .analytics-dashboard .question-filter {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 10px;
+  }
+  .analytics-dashboard .question-filter label,
+  .analytics-dashboard .question-filter input,
+  .analytics-dashboard .question-filter select,
+  .analytics-dashboard .question-filter .filter-submit {
+    min-width: 0;
+    width: 100%;
+  }
+  .analytics-dashboard .question-filter .filter-submit {
+    min-height: 42px;
+    white-space: nowrap;
+  }
+  .analytics-dashboard .chart-card,
+  .analytics-dashboard .latest-responses {
+    min-width: 0;
+    padding: 16px;
+  }
+  .analytics-dashboard .bar-chart {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .analytics-dashboard .latest-responses-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
