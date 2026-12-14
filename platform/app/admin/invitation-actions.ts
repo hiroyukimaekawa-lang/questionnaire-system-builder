@@ -11,6 +11,16 @@ async function actor(){
   return {supabase,user};
 }
 
+async function authUserExistsByEmail(email:string){
+  const admin=createAdminClient();
+  for(let page=1;;page++){
+    const {data,error}=await admin.auth.admin.listUsers({page,perPage:100});
+    if(error)throw error;
+    if(data.users.some(user=>user.email?.trim().toLowerCase()===email))return true;
+    if(!data.nextPage||page>=data.nextPage)return false;
+  }
+}
+
 export async function inviteViewerAction(surveyId:string,_:unknown,formData:FormData){
   try{
     const {supabase,user}=await actor();
@@ -18,14 +28,25 @@ export async function inviteViewerAction(surveyId:string,_:unknown,formData:Form
     if(!/^\S+@\S+\.\S+$/.test(email))return {error:'メールアドレスを確認してください。'};
     const {data:survey}=await supabase.from('surveys').select('id').eq('id',surveyId).maybeSingle();
     if(!survey)return {error:'この案件を共有する権限がありません。'};
+    const {data:activeInvitation}=await supabase.from('survey_invitations').select('id').eq('survey_id',surveyId).eq('email',email).in('status',['pending','accepted']).maybeSingle();
+    if(activeInvitation)return {error:'このメールアドレスは招待済みです。'};
+    const admin=createAdminClient();
+    const {data:existing}=await admin.from('profiles').select('id,is_active').eq('email',email).maybeSingle();
+    if(!existing){
+      if(await authUserExistsByEmail(email))return {error:'既存の認証アカウントを確認できましたが、管理プロフィールがありません。管理者に確認してください。'};
+    }else if(!existing.is_active){
+      return {error:'このアカウントは利用停止中です。'};
+    }
     const now=new Date().toISOString();
     await supabase.from('survey_invitations').update({status:'expired'}).eq('survey_id',surveyId).eq('email',email).eq('status','pending').lte('expires_at',now);
     const {data:invitation,error}=await supabase.from('survey_invitations').insert({survey_id:surveyId,email,permission:'viewer',invited_by:user.id}).select('id').single();
     if(error||!invitation)return {error:error?.code==='23505'?'このメールアドレスは招待済みです。':'招待を登録できませんでした。'};
-    const admin=createAdminClient();
-    const {data:existing}=await admin.from('profiles').select('id').eq('email',email).maybeSingle();
     if(existing){
-      await admin.from('survey_members').upsert({survey_id:surveyId,user_id:existing.id,permission:'viewer',invited_by:user.id},{onConflict:'survey_id,user_id'});
+      const {data:member}=await admin.from('survey_members').select('permission').eq('survey_id',surveyId).eq('user_id',existing.id).maybeSingle();
+      if(!member){
+        const {error:memberError}=await admin.from('survey_members').insert({survey_id:surveyId,user_id:existing.id,permission:'viewer',invited_by:user.id});
+        if(memberError)return {error:'閲覧権限を付与できませんでした。'};
+      }
       await admin.from('survey_invitations').update({status:'accepted',invited_user_id:existing.id,accepted_at:new Date().toISOString()}).eq('id',invitation.id);
       revalidatePath(`/admin/surveys/${surveyId}/sharing`);revalidatePath('/admin/invitations');
       return {success:'既存ユーザーへ閲覧権限を付与しました。'};
