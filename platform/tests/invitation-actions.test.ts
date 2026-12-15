@@ -24,3 +24,32 @@ test('停止中プロフィールは自動復活せず招待処理を拒否す�
   assert.match(code,/!existing\.is_active/);
   assert.doesNotMatch(code,/profiles.*update\(\{[^}]*is_active/);
 });
+
+test('プロフィール検索エラーを不在として扱わず安全に停止する',async()=>{
+  const code=await source();
+  assert.match(code,/data:existing,error:profileError/);
+  assert.match(code,/if\(profileError\)return \{error:'プロフィールを確認できませんでした。'\}/);
+});
+
+test('期限切れpendingを先に更新し、失敗時は重複判定へ進まない',async()=>{
+  const code=await source();
+  assert.ok(code.indexOf("update({status:'expired'})")<code.indexOf("in('status',['pending','accepted'])"));
+  assert.match(code,/if\(expireError\)return/);
+});
+
+test('再送は既存プロフィールにAuth招待を送らずmembershipを復旧する',async()=>{
+  const code=await source();
+  const resend=code.slice(code.indexOf('export async function resendInvitationAction'),code.indexOf('export async function deleteInvitationAction'));
+  assert.match(resend,/from\('profiles'\)/);
+  assert.match(resend,/status:'accepted'/);
+  assert.match(resend,/permission:'viewer'/);
+  assert.ok(resend.indexOf("if(existing){")<resend.indexOf('inviteUserByEmail'));
+});
+
+test('共有解除はsurvey_idとuser_idを指定し、Authやprofilesを削除しない',async()=>{
+  const code=await source();
+  assert.match(code,/removeSurveyMemberAction\(surveyId:string,userId:string\)/);
+  assert.match(code,/from\('survey_members'\)\.delete\(\)\.eq\('survey_id',surveyId\)\.eq\('user_id',userId\)/);
+  assert.doesNotMatch(code,/auth\.admin\.deleteUser/);
+  assert.doesNotMatch(code,/from\('profiles'\)\.delete/);
+});

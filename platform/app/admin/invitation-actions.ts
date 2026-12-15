@@ -28,24 +28,28 @@ export async function inviteViewerAction(surveyId:string,_:unknown,formData:Form
     if(!/^\S+@\S+\.\S+$/.test(email))return {error:'メールアドレスを確認してください。'};
     const {data:survey}=await supabase.from('surveys').select('id').eq('id',surveyId).maybeSingle();
     if(!survey)return {error:'この案件を共有する権限がありません。'};
-    const {data:activeInvitation}=await supabase.from('survey_invitations').select('id').eq('survey_id',surveyId).eq('email',email).in('status',['pending','accepted']).maybeSingle();
+    const now=new Date().toISOString();
+    const {error:expireError}=await supabase.from('survey_invitations').update({status:'expired'}).eq('survey_id',surveyId).eq('email',email).eq('status','pending').lte('expires_at',now);
+    if(expireError)return {error:'招待状態を確認できませんでした。'};
+    const {data:activeInvitation,error:activeInvitationError}=await supabase.from('survey_invitations').select('id').eq('survey_id',surveyId).eq('email',email).in('status',['pending','accepted']).maybeSingle();
+    if(activeInvitationError)return {error:'招待状態を確認できませんでした。'};
     if(activeInvitation)return {error:'このメールアドレスは招待済みです。'};
     const admin=createAdminClient();
-    const {data:existing}=await admin.from('profiles').select('id,is_active').eq('email',email).maybeSingle();
+    const {data:existing,error:profileError}=await admin.from('profiles').select('id,is_active').eq('email',email).maybeSingle();
+    if(profileError)return {error:'プロフィールを確認できませんでした。'};
     if(!existing){
       if(await authUserExistsByEmail(email))return {error:'既存の認証アカウントを確認できましたが、管理プロフィールがありません。管理者に確認してください。'};
     }else if(!existing.is_active){
       return {error:'このアカウントは利用停止中です。'};
     }
-    const now=new Date().toISOString();
-    await supabase.from('survey_invitations').update({status:'expired'}).eq('survey_id',surveyId).eq('email',email).eq('status','pending').lte('expires_at',now);
     const {data:invitation,error}=await supabase.from('survey_invitations').insert({survey_id:surveyId,email,permission:'viewer',invited_by:user.id}).select('id').single();
     if(error||!invitation)return {error:error?.code==='23505'?'このメールアドレスは招待済みです。':'招待を登録できませんでした。'};
     if(existing){
-      const {data:member}=await admin.from('survey_members').select('permission').eq('survey_id',surveyId).eq('user_id',existing.id).maybeSingle();
+      const {data:member,error:memberLookupError}=await admin.from('survey_members').select('permission').eq('survey_id',surveyId).eq('user_id',existing.id).maybeSingle();
+      if(memberLookupError){await admin.from('survey_invitations').delete().eq('id',invitation.id);return {error:'共有状態を確認できませんでした。'};}
       if(!member){
         const {error:memberError}=await admin.from('survey_members').insert({survey_id:surveyId,user_id:existing.id,permission:'viewer',invited_by:user.id});
-        if(memberError)return {error:'閲覧権限を付与できませんでした。'};
+        if(memberError){await admin.from('survey_invitations').delete().eq('id',invitation.id);return {error:'閲覧権限を付与できませんでした。'};}
       }
       await admin.from('survey_invitations').update({status:'accepted',invited_user_id:existing.id,accepted_at:new Date().toISOString()}).eq('id',invitation.id);
       revalidatePath(`/admin/surveys/${surveyId}/sharing`);revalidatePath('/admin/invitations');
@@ -73,6 +77,21 @@ export async function resendInvitationAction(invitationId:string){
     const {data:invitation}=await supabase.from('survey_invitations').select('id,email,survey_id').eq('id',invitationId).single();
     if(!invitation)return {error:'招待が見つかりません。'};
     const admin=createAdminClient();
+    const {data:existing,error:profileError}=await admin.from('profiles').select('id,is_active').eq('email',invitation.email).maybeSingle();
+    if(profileError)return {error:'プロフィールを確認できませんでした。'};
+    if(existing&&!existing.is_active)return {error:'このアカウントは利用停止中です。'};
+    if(existing){
+      const {data:member,error:memberError}=await admin.from('survey_members').select('id').eq('survey_id',invitation.survey_id).eq('user_id',existing.id).maybeSingle();
+      if(memberError)return {error:'共有状態を確認できませんでした。'};
+      if(!member){
+        const {error}=await supabase.from('survey_members').insert({survey_id:invitation.survey_id,user_id:existing.id,permission:'viewer'});
+        if(error)return {error:'閲覧権限を付与できませんでした。'};
+      }
+      const {error}=await supabase.from('survey_invitations').update({status:'accepted',accepted_at:new Date().toISOString(),invited_user_id:existing.id}).eq('id',invitationId);
+      if(error)return {error:'招待状態を更新できませんでした。'};
+      revalidatePath('/admin/invitations');revalidatePath(`/admin/surveys/${invitation.survey_id}/sharing`);
+      return {success:'既存ユーザーの共有権限を復旧しました。'};
+    }
     const {error:inviteError}=await admin.auth.admin.inviteUserByEmail(invitation.email,{redirectTo:`${appUrl()}/auth/confirm?next=/admin`});
     if(inviteError)return {error:'招待メールを再送できませんでした。'};
     const expiresAt=new Date(Date.now()+24*60*60*1000).toISOString();
@@ -84,5 +103,9 @@ export async function resendInvitationAction(invitationId:string){
 }
 
 export async function deleteInvitationAction(invitationId:string){
-  try{const {supabase}=await actor();const {data}=await supabase.from('survey_invitations').select('survey_id,invited_user_id').eq('id',invitationId).single();if(!data)return {error:'招待が見つかりません。'};if(data.invited_user_id)await supabase.from('survey_members').delete().eq('survey_id',data.survey_id).eq('user_id',data.invited_user_id);const {error}=await supabase.from('survey_invitations').delete().eq('id',invitationId);if(error)return {error:'招待を削除できませんでした。'};revalidatePath('/admin/invitations');revalidatePath(`/admin/surveys/${data.survey_id}/sharing`);return {success:'招待とアクセス権を削除しました。'};}catch{return {error:'招待を削除できませんでした。'};}
+  try{const {supabase}=await actor();const {data}=await supabase.from('survey_invitations').select('survey_id,email,invited_user_id').eq('id',invitationId).single();if(!data)return {error:'招待が見つかりません。'};let userId=data.invited_user_id;if(!userId){const admin=createAdminClient();const {data:profile,error}=await admin.from('profiles').select('id').eq('email',data.email).maybeSingle();if(error)return {error:'プロフィールを確認できませんでした。'};userId=profile?.id??null;}if(userId){const {error}=await supabase.from('survey_members').delete().eq('survey_id',data.survey_id).eq('user_id',userId);if(error)return {error:'共有解除に失敗しました。'};}const {error}=await supabase.from('survey_invitations').delete().eq('id',invitationId);if(error)return {error:'招待を削除できませんでした。'};revalidatePath('/admin/invitations');revalidatePath(`/admin/surveys/${data.survey_id}/sharing`);return {success:'招待とアクセス権を削除しました。'};}catch{return {error:'招待を削除できませんでした。'};}
+}
+
+export async function removeSurveyMemberAction(surveyId:string,userId:string){
+  try{const {supabase}=await actor();const {data:member,error:lookupError}=await supabase.from('survey_members').select('permission,invited_by').eq('survey_id',surveyId).eq('user_id',userId).maybeSingle();if(lookupError)return {error:'共有状態を確認できませんでした。'};if(!member)return {error:'共有中のユーザーが見つかりません。'};const {data:history,error:historyLookupError}=await supabase.from('survey_invitations').select('id').eq('survey_id',surveyId).eq('invited_user_id',userId).eq('status','accepted');if(historyLookupError)return {error:'招待履歴を確認できませんでした。'};const historyIds=(history??[]).map(item=>item.id);if(historyIds.length){const {error}=await supabase.from('survey_invitations').update({status:'suspended',accepted_at:null}).in('id',historyIds);if(error)return {error:'招待履歴を更新できませんでした。'};}const {data,error}=await supabase.from('survey_members').delete().eq('survey_id',surveyId).eq('user_id',userId).select('id').maybeSingle();if(error||!data){if(historyIds.length)await supabase.from('survey_invitations').update({status:'accepted',accepted_at:new Date().toISOString()}).in('id',historyIds);return {error:'共有解除に失敗しました。'};}revalidatePath(`/admin/manage/${surveyId}/sharing`);revalidatePath('/admin/invitations');return {success:'共有を解除しました。'};}catch{return {error:'共有解除に失敗しました。'};}
 }
