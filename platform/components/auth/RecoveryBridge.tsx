@@ -1,0 +1,7 @@
+'use client';
+import {useEffect,useState} from 'react';
+import {useRouter,useSearchParams} from 'next/navigation';
+import {createClient} from '@/lib/supabase/client';
+import {safeNextPath} from '@/lib/auth/security';
+import {recoverySessionFromHash} from '@/lib/auth/recovery';
+export function RecoveryBridge(){const router=useRouter(),params=useSearchParams(),[message,setMessage]=useState('再設定リンクを確認しています…');useEffect(()=>{let mounted=true;const supabase=createClient(),next=safeNextPath(params.get('next'),'/admin/account/update-password');async function establish(){const tokenHash=params.get('token_hash');if(tokenHash){const {error}=await supabase.auth.verifyOtp({type:'recovery',token_hash:tokenHash});if(!error){if(mounted)router.replace(next);return}}const tokens=recoverySessionFromHash(window.location.hash);if(tokens){const {error}=await supabase.auth.setSession(tokens);if(!error){window.history.replaceState({},document.title,window.location.pathname+window.location.search);if(mounted)router.replace(next);return}}if(mounted)setMessage('再設定リンクが無効、または期限切れです。ログイン画面から再設定メールを再送してください。')}establish().catch(()=>{if(mounted)setMessage('再設定リンクを確認できませんでした。ログイン画面から再設定メールを再送してください。')});return()=>{mounted=false}},[params,router]);return <main className="shell" style={{maxWidth:640,padding:'10vh 0'}}><section className="card stack" style={{padding:28}}><h1>パスワード再設定</h1><p role="status" className={message.includes('無効')||message.includes('確認できません')?'error':'muted'}>{message}</p></section></main>}
