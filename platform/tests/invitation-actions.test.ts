@@ -74,3 +74,18 @@ test('membershipまたはaccepted更新失敗時は成功を返さず補償削�
   assert.match(code,/if\(error\|\|!data\)/);
   assert.match(code,/status:'accepted',accepted_at:new Date\(\)\.toISOString\(\)/);
 });
+
+test('アクセス停止もNULL invited_user_idをメール照合し、membership失敗時に補償結果を検査する',async()=>{
+  const code=await source();
+  const suspend=code.slice(code.indexOf('export async function suspendInvitationAction'),code.indexOf('export async function resendInvitationAction'));
+  assert.match(suspend,/profiles.*select\('id'\).*eq\('email',invitation\.email\)/);
+  assert.match(suspend,/in\('status',\['pending','accepted'\]\)/);
+  assert.match(suspend,/restoreInvitations\(supabase,previous\)/);
+  assert.match(suspend,/アクセス停止後の整合性を確認できません/);
+});
+
+test('補償ヘルパーは1件でも復元失敗ならfalseを返す',async()=>{
+  const code=await source();
+  assert.match(code,/if\(error\)return false/);
+  assert.match(code,/async function restoreInvitations[\s\S]*?return true;\n\}/);
+});
