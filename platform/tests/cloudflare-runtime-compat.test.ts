@@ -10,7 +10,7 @@ const patch = readFileSync(
 const canonicalSurveyRoute = readFileSync(new URL('../app/[slug]/page.tsx', import.meta.url), 'utf8');
 
 test('Next 16.4 の preview-props manifest を OpenNext Worker bundle へ含める', () => {
-  assert.equal(packageJson.dependencies.next, '16.4.0');
+  assert.equal(packageJson.dependencies.next, '16.4.5');
   assert.equal(packageJson.dependencies['@opennextjs/cloudflare'], '1.20.11');
   assert.equal(packageJson.scripts.postinstall, 'patch-package');
   assert.equal(packageJson.devDependencies['patch-package'], '8.0.1');
