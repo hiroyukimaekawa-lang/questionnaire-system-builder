@@ -45,13 +45,15 @@ export async function inviteViewerAction(surveyId:string,_:unknown,formData:Form
     const {data:invitation,error}=await supabase.from('survey_invitations').insert({survey_id:surveyId,email,permission:'viewer',invited_by:user.id}).select('id').single();
     if(error||!invitation)return {error:error?.code==='23505'?'このメールアドレスは招待済みです。':'招待を登録できませんでした。'};
     if(existing){
+      let addedMember=false;
       const {data:member,error:memberLookupError}=await admin.from('survey_members').select('permission').eq('survey_id',surveyId).eq('user_id',existing.id).maybeSingle();
       if(memberLookupError){await admin.from('survey_invitations').delete().eq('id',invitation.id);return {error:'共有状態を確認できませんでした。'};}
       if(!member){
         const {error:memberError}=await admin.from('survey_members').insert({survey_id:surveyId,user_id:existing.id,permission:'viewer',invited_by:user.id});
-        if(memberError){await admin.from('survey_invitations').delete().eq('id',invitation.id);return {error:'閲覧権限を付与できませんでした。'};}
+        if(memberError){await admin.from('survey_invitations').delete().eq('id',invitation.id);return {error:'閲覧権限を付与できませんでした。'};} addedMember=true;
       }
-      await admin.from('survey_invitations').update({status:'accepted',invited_user_id:existing.id,accepted_at:new Date().toISOString()}).eq('id',invitation.id);
+      const {error:acceptError}=await admin.from('survey_invitations').update({status:'accepted',invited_user_id:existing.id,accepted_at:new Date().toISOString()}).eq('id',invitation.id);
+      if(acceptError){if(addedMember)await admin.from('survey_members').delete().eq('survey_id',surveyId).eq('user_id',existing.id);await admin.from('survey_invitations').delete().eq('id',invitation.id);return {error:'招待状態を更新できませんでした。'};}
       revalidatePath(`/admin/surveys/${surveyId}/sharing`);revalidatePath('/admin/invitations');
       return {success:'既存ユーザーへ閲覧権限を付与しました。'};
     }
@@ -80,15 +82,17 @@ export async function resendInvitationAction(invitationId:string){
     const {data:existing,error:profileError}=await admin.from('profiles').select('id,is_active').eq('email',invitation.email).maybeSingle();
     if(profileError)return {error:'プロフィールを確認できませんでした。'};
     if(existing&&!existing.is_active)return {error:'このアカウントは利用停止中です。'};
+    if(!existing&&await authUserExistsByEmail(invitation.email))return {error:'既存の認証アカウントを確認できましたが、管理プロフィールがありません。管理者に確認してください。'};
     if(existing){
+      let addedMember=false;
       const {data:member,error:memberError}=await admin.from('survey_members').select('id').eq('survey_id',invitation.survey_id).eq('user_id',existing.id).maybeSingle();
       if(memberError)return {error:'共有状態を確認できませんでした。'};
       if(!member){
         const {error}=await supabase.from('survey_members').insert({survey_id:invitation.survey_id,user_id:existing.id,permission:'viewer'});
-        if(error)return {error:'閲覧権限を付与できませんでした。'};
+        if(error)return {error:'閲覧権限を付与できませんでした。'}; addedMember=true;
       }
       const {error}=await supabase.from('survey_invitations').update({status:'accepted',accepted_at:new Date().toISOString(),invited_user_id:existing.id}).eq('id',invitationId);
-      if(error)return {error:'招待状態を更新できませんでした。'};
+      if(error){if(addedMember)await supabase.from('survey_members').delete().eq('survey_id',invitation.survey_id).eq('user_id',existing.id);return {error:'招待状態を更新できませんでした。'};}
       revalidatePath('/admin/invitations');revalidatePath(`/admin/surveys/${invitation.survey_id}/sharing`);
       return {success:'既存ユーザーの共有権限を復旧しました。'};
     }
@@ -107,5 +111,5 @@ export async function deleteInvitationAction(invitationId:string){
 }
 
 export async function removeSurveyMemberAction(surveyId:string,userId:string){
-  try{const {supabase}=await actor();const {data:member,error:lookupError}=await supabase.from('survey_members').select('permission,invited_by').eq('survey_id',surveyId).eq('user_id',userId).maybeSingle();if(lookupError)return {error:'共有状態を確認できませんでした。'};if(!member)return {error:'共有中のユーザーが見つかりません。'};const {data:history,error:historyLookupError}=await supabase.from('survey_invitations').select('id').eq('survey_id',surveyId).eq('invited_user_id',userId).eq('status','accepted');if(historyLookupError)return {error:'招待履歴を確認できませんでした。'};const historyIds=(history??[]).map(item=>item.id);if(historyIds.length){const {error}=await supabase.from('survey_invitations').update({status:'suspended',accepted_at:null}).in('id',historyIds);if(error)return {error:'招待履歴を更新できませんでした。'};}const {data,error}=await supabase.from('survey_members').delete().eq('survey_id',surveyId).eq('user_id',userId).select('id').maybeSingle();if(error||!data){if(historyIds.length)await supabase.from('survey_invitations').update({status:'accepted',accepted_at:new Date().toISOString()}).in('id',historyIds);return {error:'共有解除に失敗しました。'};}revalidatePath(`/admin/manage/${surveyId}/sharing`);revalidatePath('/admin/invitations');return {success:'共有を解除しました。'};}catch{return {error:'共有解除に失敗しました。'};}
+  try{const {supabase}=await actor();const {data:member,error:lookupError}=await supabase.from('survey_members').select('permission,invited_by').eq('survey_id',surveyId).eq('user_id',userId).maybeSingle();if(lookupError)return {error:'共有状態を確認できませんでした。'};if(!member)return {error:'共有中のユーザーが見つかりません。'};const admin=createAdminClient();const {data:profile,error:profileError}=await admin.from('profiles').select('email').eq('id',userId).maybeSingle();if(profileError||!profile?.email)return {error:'プロフィールを確認できませんでした。'};const [{data:direct,error:directError},{data:legacy,error:legacyError}]=await Promise.all([supabase.from('survey_invitations').select('id').eq('survey_id',surveyId).eq('invited_user_id',userId).in('status',['pending','accepted']),supabase.from('survey_invitations').select('id').eq('survey_id',surveyId).is('invited_user_id',null).eq('email',profile.email).in('status',['pending','accepted'])]);if(directError||legacyError)return {error:'招待履歴を確認できませんでした。'};const historyIds=[...(direct??[]),...(legacy??[])].map(item=>item.id);if(historyIds.length){const {error}=await supabase.from('survey_invitations').update({status:'suspended',accepted_at:null}).in('id',historyIds);if(error)return {error:'招待履歴を更新できませんでした。'};}const {data,error}=await supabase.from('survey_members').delete().eq('survey_id',surveyId).eq('user_id',userId).select('id').maybeSingle();if(error||!data){if(historyIds.length)await supabase.from('survey_invitations').update({status:'accepted',accepted_at:new Date().toISOString()}).in('id',historyIds);return {error:'共有解除に失敗しました。'};}revalidatePath(`/admin/manage/${surveyId}/sharing`);revalidatePath('/admin/invitations');return {success:'共有を解除しました。'};}catch{return {error:'共有解除に失敗しました。'};}
 }

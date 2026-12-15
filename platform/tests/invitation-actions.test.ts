@@ -53,3 +53,24 @@ test('共有解除はsurvey_idとuser_idを指定し、Authやprofilesを削除�
   assert.doesNotMatch(code,/auth\.admin\.deleteUser/);
   assert.doesNotMatch(code,/from\('profiles'\)\.delete/);
 });
+
+test('共有解除はinvited_user_idがないpending履歴もメール照合で停止する',async()=>{
+  const code=await source();
+  assert.match(code,/is\('invited_user_id',null\)\.eq\('email',profile\.email\)/);
+  assert.match(code,/in\('status',\['pending','accepted'\]\)/);
+  assert.match(code,/status:'suspended'/);
+});
+
+test('Authのみ存在する再送対象にはinviteUserByEmailを再実行しない',async()=>{
+  const code=await source();
+  const resend=code.slice(code.indexOf('export async function resendInvitationAction'),code.indexOf('export async function deleteInvitationAction'));
+  assert.match(resend,/authUserExistsByEmail\(invitation\.email\)/);
+  assert.match(resend,/管理プロフィールがありません/);
+});
+
+test('membershipまたはaccepted更新失敗時は成功を返さず補償削除する',async()=>{
+  const code=await source();
+  assert.match(code,/if\(acceptError\)/);
+  assert.match(code,/if\(error\|\|!data\)/);
+  assert.match(code,/status:'accepted',accepted_at:new Date\(\)\.toISOString\(\)/);
+});
