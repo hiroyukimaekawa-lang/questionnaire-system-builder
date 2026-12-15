@@ -5,3 +5,6 @@ export function recoverySessionFromHash(hash: string) {
   if (!accessToken || !refreshToken || params.get('type') !== 'recovery') return null;
   return {access_token: accessToken, refresh_token: refreshToken};
 }
+export function recoverySubjectFromAccessToken(accessToken: string) {
+  try { const payload=accessToken.split('.')[1]; if(!payload)return null; const value=JSON.parse(atob(payload.replace(/-/g,'+').replace(/_/g,'/'))); return typeof value.sub==='string'?value.sub:null; } catch { return null; }
+}
